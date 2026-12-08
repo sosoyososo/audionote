@@ -22,6 +22,7 @@ iOS voice transcription app (SwiftUI, single-target). Records audio, runs recogn
 | `docs/decisions/0007-storage-state-explicit.md` | Touching `StorageCoordinator.state`, `TranscriptionStorage.loadOutcome`/`save`, or the storage-failure UI |
 | `docs/decisions/0009-folder-hint-outlives-the-app.md` | Touching `StorageFolderHint`, the access bookmark's location, or the reinstall copy |
 | `docs/decisions/0008-provider-profiles-in-the-data-folder.md` | Touching `ProviderProfileStore`, `ProviderProfileStorage`, or where the LLM provider profiles live |
+| `docs/decisions/0011-relatednotes-backup-mirror.md` | Touching `RelatedNotesStorage` reads/writes, the `relatedNotes.json.bak` mirror, or the audio-missing render in the detail view |
 | `docs/decisions/` (new ADRs go here) | Touching any locked decision |
 | `docs/ROADMAP.md` | List of deferred doc types + when to activate them (RISKS / state-machines / contracts / etc.) |
 | `docs/superpowers/specs/<date>-<topic>-design.md` | Adding a new feature or behavior (read the design doc first) |
@@ -34,8 +35,8 @@ Decided but not done. This is an **index**, not the content — each row says wh
 
 | Open item | Where the detail is |
 |---|---|
-| Record a "the audio file is gone" state | same spec, §7 (P2-2) |
-| Back up `relatedNotes.json` | same spec, §7 (P2-3) |
+
+*(None right now.)*
 
 ## Locked decisions (don't change without checking the doc)
 
@@ -59,7 +60,7 @@ Decided but not done. This is an **index**, not the content — each row says wh
 - Don't write to `TranscriptionStorage` JSON directly — go through the storage class.
 - Don't store audio file URLs in `TranscriptionRecord` — store the UUID-based filename and reconstruct via `AudioRecorderService.generateFileUrl(for:)`.
 - Don't `grep`-then-Read for symbol discovery. Use `codegraph_explore "SymbolName"` first.
-- **Don't keep a `.bak` copy of `transcriptions.json`.** Decided against on 2026-10-26 — the records file is the user's own file in their own folder, and a second copy inside that folder is a second thing that can go stale. A corrupted records file is already loud rather than silent: `save` refuses to write over a file it could not read (ADR-0007), so the damaged file is preserved for the user to recover by hand instead of being replaced with an empty library. Don't propose a backup copy, a restore UI, or a recovery prompt for this file.
+- **Don't keep a `.bak` copy of `transcriptions.json`.** Decided against on 2026-10-26 — the records file is the user's own file in their own folder, and a second copy inside that folder is a second thing that can go stale. A corrupted records file is already loud rather than silent: `save` refuses to write over a file it could not read (ADR-0007), so the damaged file is preserved for the user to recover by hand instead of being replaced with an empty library. Don't propose a backup copy, a restore UI, or a recovery prompt for this file. The sibling `relatedNotes.json.bak` is the **one deliberate exception** (2026-12-08): a relation is measured exactly once and never recomputed, so its loss is unrecoverable in a way a record's is not — see ADR-0011. Don't "clean it up" or extend the pattern to other files without revisiting that reasoning.
 - **Don't add a shared Keychain access group.** Decided against on 2026-10-26 — the bundle ID `info.karsa.app.ios.audionote` and the team `25FH23Q3GA` are settled, so no key has to cross a bundle-ID boundary. An access group's id carries the signing team's prefix, so it can only bridge bundle IDs *within* one team; it buys nothing here. If the bundle ID is ever changed this becomes a real decision again, and the order matters: migrate the existing items (the LLM API keys and the folder hint) into the shared group **first**, under the current bundle ID — the group's own id changes with the bundle ID, so a group added after the change would not see the old items.
 
 ## Build & release

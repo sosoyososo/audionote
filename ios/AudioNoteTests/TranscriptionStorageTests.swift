@@ -256,4 +256,45 @@ final class TranscriptionStorageTests: XCTestCase {
             // Expected.
         }
     }
+
+    // MARK: - audioFileMissing (spec §7 P2-2)
+    //
+    // A record whose audio file was deleted from outside the app must be
+    // tellable from a record that still has its audio: the detail view
+    // renders a "file is gone" notice instead of a dead player bar. The
+    // state is derived per read — never persisted — so restoring the file
+    // in the Files app brings playback back on the next open with nothing
+    // to clean up.
+
+    private func recordWithAudio(_ id: UUID) -> TranscriptionRecord {
+        var record = makeRecord(id: id)
+        record.audioFileName = "\(id.uuidString).m4a"
+        return record
+    }
+
+    private func placeAudioFile(for id: UUID) throws {
+        try FileManager.default.createDirectory(
+            at: recordingsDir, withIntermediateDirectories: true
+        )
+        try Data([0x00]).write(to: recordingsDir.appendingPathComponent("\(id.uuidString).m4a"))
+    }
+
+    func testAudioFileMissingIsFalseForARecordWithoutAudio() async {
+        // No audio reference at all: nothing to miss, whether or not any
+        // file happens to exist.
+        let record = makeRecord(id: a)
+        let missing = await store.audioFileMissing(for: record)
+        XCTAssertFalse(missing)
+    }
+
+    func testAudioFileMissingIsFalseWhileTheAudioFileIsThere() async throws {
+        try placeAudioFile(for: a)
+        let missing = await store.audioFileMissing(for: recordWithAudio(a))
+        XCTAssertFalse(missing)
+    }
+
+    func testAudioFileMissingIsTrueOnceTheAudioFileIsGone() async throws {
+        let missing = await store.audioFileMissing(for: recordWithAudio(a))
+        XCTAssertTrue(missing, "the record points at audio that is no longer in Recordings/")
+    }
 }

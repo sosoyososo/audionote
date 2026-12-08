@@ -190,6 +190,8 @@
 "History.PendingSummary" = "录音待联网识别";
 "History.Untitled" = "无标题";
 "Detail.Pending.Hint" = "此录音尚未识别，联网后会自动补识别";
+"Detail.Audio.Missing.Title" = "音频文件已丢失";
+"Detail.Audio.Missing.Hint" = "录音文件已被删除或移出存储文件夹，文字内容仍完整保留。";
 
 /* Storage state (2026-10-22 data-layer architecture, P0) */
 "Onboarding.Title" = "存储位置设置";

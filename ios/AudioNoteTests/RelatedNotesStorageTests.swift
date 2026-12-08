@@ -121,6 +121,90 @@ final class RelatedNotesStorageTests: XCTestCase {
         XCTAssertEqual(String(decoding: after, as: UTF8.self), "{ this is not json")
     }
 
+    // MARK: - P2-3: the `.bak` sibling of `relatedNotes.json`
+    //
+    // Spec §7 (P2-3): a relation is measured exactly once (§4.4) and is
+    // never recomputed, so losing the file loses it permanently. Every
+    // successful write therefore mirrors the same edges to
+    // `relatedNotes.json.bak`, and a read serves the backup when the main
+    // file is missing or undecodable. The read never repairs the main
+    // file — the damaged bytes stay for the user to inspect — and the
+    // next successful write rewrites a clean main from the backup.
+
+    private var mainURL: URL { tmpDir.appendingPathComponent("relatedNotes.json") }
+    private var backupURL: URL { tmpDir.appendingPathComponent("relatedNotes.json.bak") }
+
+    func testWriteMirrorsTheEdgesToTheBackupFile() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        let data = try Data(contentsOf: backupURL)
+        let edges = try JSONDecoder().decode([NoteRelation].self, from: data)
+        XCTAssertEqual(edges.map(\.key), [NoteRelation(a: a, b: b, score: 0).key])
+    }
+
+    func testLoadServesTheBackupWhenTheMainFileIsMissing() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        try FileManager.default.removeItem(at: mainURL)
+        let all = try await store.loadAll()
+        XCTAssertEqual(all.map(\.key), [NoteRelation(a: a, b: b, score: 0).key])
+    }
+
+    func testLoadServesTheBackupWhenTheMainFileIsCorrupt() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        try Data("{ this is not json".utf8).write(to: mainURL)
+        let all = try await store.loadAll()
+        XCTAssertEqual(all.map(\.key), [NoteRelation(a: a, b: b, score: 0).key])
+        // The read must not repair: the damaged bytes stay for the user.
+        let after = try String(contentsOf: mainURL, encoding: .utf8)
+        XCTAssertEqual(after, "{ this is not json")
+    }
+
+    func testRelatedServesTheBackupWhenTheMainFileIsCorrupt() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        try Data("{ this is not json".utf8).write(to: mainURL)
+        let related = await store.related(to: a) // non-throwing by contract
+        XCTAssertEqual(related.map(\.id), [b], "the section comes back from the backup")
+    }
+
+    func testLoadStillThrowsWhenNeitherFileDecodes() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        try Data("{ nope".utf8).write(to: mainURL)
+        try Data("{ also nope".utf8).write(to: backupURL)
+        do {
+            _ = try await store.loadAll()
+            XCTFail("expected the decode failure to surface when the backup cannot save the read")
+        } catch {
+            // Expected.
+        }
+    }
+
+    func testUpsertHealsTheMainFileFromTheBackup() async throws {
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        try await store.upsert([NoteRelation(a: b, b: c, score: 0.5)])
+        try Data("{ this is not json".utf8).write(to: mainURL)
+        // The main file is gone as far as the store is concerned; the
+        // mirror follows every write, so it still holds both edges. The
+        // next write must read through the mirror, merge, and rewrite a
+        // clean main.
+        try await store.upsert([NoteRelation(a: c, b: a, score: 0.4)])
+        let all = try await store.loadAll()
+        XCTAssertEqual(Set(all.map(\.key)), Set([
+            NoteRelation(a: a, b: b, score: 0).key,
+            NoteRelation(a: b, b: c, score: 0).key,
+            NoteRelation(a: a, b: c, score: 0).key,
+        ]))
+        // The damaged bytes were replaced by a file that decodes.
+        _ = try JSONDecoder().decode([NoteRelation].self, from: Data(contentsOf: mainURL))
+    }
+
+    func testABackupWriteFailureDoesNotFailThePrimaryWrite() async throws {
+        // A directory sitting at the backup path makes the mirror write
+        // fail; the primary write must still succeed and still decode.
+        try FileManager.default.createDirectory(at: backupURL, withIntermediateDirectories: true)
+        try await store.upsert([NoteRelation(a: a, b: b, score: 0.9)])
+        let all = try await store.loadAll()
+        XCTAssertEqual(all.count, 1)
+    }
+
     func testUpsertWithDuplicatePairsInExistingFileDoesNotTrap() async throws {
         let url = tmpDir.appendingPathComponent("relatedNotes.json")
         // Raw JSON, not encoded NoteRelations: the normalizing `init` would

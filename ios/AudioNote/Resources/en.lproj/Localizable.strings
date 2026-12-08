@@ -190,6 +190,8 @@
 "History.PendingSummary" = "Recording awaiting recognition";
 "History.Untitled" = "Untitled";
 "Detail.Pending.Hint" = "This recording hasn't been transcribed yet. It will be processed automatically once you're back online.";
+"Detail.Audio.Missing.Title" = "The audio file is missing";
+"Detail.Audio.Missing.Hint" = "The recording was deleted or moved out of the storage folder. The transcript itself is intact.";
 
 /* Storage state (2026-10-22 data-layer architecture, P0) */
 "Onboarding.Title" = "Storage Location";

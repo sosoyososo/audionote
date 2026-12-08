@@ -130,21 +130,38 @@ actor TranscriptionStorage {
     /// on the path where the records file is *absent*, which is the rare
     /// case.
     private func orphanedAudioCount() async -> Int {
-        let directory: URL?
-        if let recordingsDirectoryOverride {
-            directory = recordingsDirectoryOverride
-        } else {
-            directory = await MainActor.run { () -> URL? in
-                StorageCoordinator.shared.isReady
-                    ? StorageCoordinator.shared.recordingsDirectoryURL
-                    : nil
-            }
-        }
-        guard let directory else { return 0 }
+        guard let directory = await recordingsDirectoryOrNil() else { return 0 }
         guard let names = try? FileManager.default.contentsOfDirectory(
             atPath: directory.path
         ) else { return 0 }
         return names.filter { $0.hasSuffix(".m4a") }.count
+    }
+
+    /// The `Recordings/` directory, honouring the test seam. `nil` before
+    /// storage has been bootstrapped (first launch, no folder picked yet).
+    private func recordingsDirectoryOrNil() async -> URL? {
+        if let recordingsDirectoryOverride { return recordingsDirectoryOverride }
+        return await MainActor.run { () -> URL? in
+            StorageCoordinator.shared.isReady
+                ? StorageCoordinator.shared.recordingsDirectoryURL
+                : nil
+        }
+    }
+
+    /// Whether the record's audio file is gone from `Recordings/` — the
+    /// state spec §7 P2-2 asks the detail view to render instead of a dead
+    /// player bar.
+    ///
+    /// Derived on every read, **never persisted**: an externally deleted
+    /// file (a manual cleanup, a sync conflict) can also come back, and a
+    /// stored tombstone would need its own recovery path. A record with no
+    /// audio reference has nothing to miss and reports `false`; so does an
+    /// unbootstrapped storage, where the directory is simply unknown.
+    func audioFileMissing(for record: TranscriptionRecord) async -> Bool {
+        guard record.audioFileName != nil else { return false }
+        guard let directory = await recordingsDirectoryOrNil() else { return false }
+        let url = directory.appendingPathComponent("\(record.id.uuidString).m4a")
+        return !FileManager.default.fileExists(atPath: url.path)
     }
 
     func loadAll() async throws -> [TranscriptionRecord] {

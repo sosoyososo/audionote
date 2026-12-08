@@ -10,6 +10,7 @@ struct TranscriptionDetailView: View {
     @State private var isProcessing = false
     @State private var localArchived: Bool = false
     @State private var relatedNotes: [RelatedNote] = []
+    @State private var audioFileMissing = false
 
     init(record: TranscriptionRecord, viewModel: TranscriptionViewModel) {
         self.record = record
@@ -40,8 +41,17 @@ struct TranscriptionDetailView: View {
                     .padding(.top, 4)
 
                 if let audioFileName = currentRecord.audioFileName {
-                    PlaybackControlBar(audioFileName: audioFileName)
-                        .padding(.top, 8)
+                    if audioFileMissing {
+                        // The record still points at audio, but the file is
+                        // not in `Recordings/` any more (spec §7 P2-2). The
+                        // notice replaces the player bar — a dead button that
+                        // silently does nothing is worse than a sentence.
+                        audioMissingNotice
+                            .padding(.top, 8)
+                    } else {
+                        PlaybackControlBar(audioFileName: audioFileName)
+                            .padding(.top, 8)
+                    }
                 }
 
                 llmResultsSection
@@ -109,6 +119,11 @@ struct TranscriptionDetailView: View {
             // its own relation call was still in flight (1–3s window), since
             // nothing would re-read the file afterward.
             relatedNotes = await RelatedNotesStorage.shared.related(to: currentRecord.id)
+            // Derived, not persisted: re-checking on every open means a file
+            // the user restored (or iCloud finished downloading) brings the
+            // player bar back with no tombstone to clean up.
+            audioFileMissing = await TranscriptionStorage.shared
+                .audioFileMissing(for: currentRecord)
         }
         .onChange(of: currentRecord.content) { newContent in
             // `editedContent` is seeded from `record.content` in `init` and
@@ -123,6 +138,29 @@ struct TranscriptionDetailView: View {
                 editedContent = newContent
             }
         }
+    }
+
+    /// Shown in place of `PlaybackControlBar` when the audio file this
+    /// record points at is gone from `Recordings/` (spec §7 P2-2). The
+    /// transcript itself is untouched — only playback and online
+    /// re-recognition are unavailable — so the notice says exactly that
+    /// instead of offering controls that cannot work.
+    private var audioMissingNotice: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "speaker.slash")
+                .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Detail.Audio.Missing.Title".localized)
+                    .font(.subheadline)
+                Text("Detail.Audio.Missing.Hint".localized)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.gray.opacity(0.08))
+        .cornerRadius(10)
     }
 
     private var metadataSection: some View {
@@ -397,7 +435,10 @@ struct TranscriptionDetailView: View {
         HStack(spacing: 8) {
             if let mode = currentRecord.recognitionMode,
                (mode == .onDevice || mode == .failed || mode == .pending),
-               currentRecord.audioFileName != nil {
+               currentRecord.audioFileName != nil,
+               // No audio file, nothing to re-recognize — the button would
+               // spend a recognition pass on a file that is not there.
+               !audioFileMissing {
                 Button {
                     upgradeRecognition()
                 } label: {
